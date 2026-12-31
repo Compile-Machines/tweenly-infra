@@ -1,0 +1,59 @@
+# Every push to main: tests, then a new version. Nothing here reaches the live server by itself (docs/UPDATING.md)
+name: Test
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch: # the "Run workflow" button
+permissions: { contents: read }
+jobs:
+  test: # setting up, updating, going back and backups, with small stand-ins for the services
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - run: cd power && node --test
+      - run: bash test/server.sh
+
+  site: # the newest published services together, with a real video
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - id: images
+        run: |
+          for service in bff job-service media-service engine; do
+            docker manifest inspect "ghcr.io/compile-machines/tweenly-$service:latest" > /dev/null && continue
+            echo "::warning::The image of $service is not published or not public yet, so this test is skipped"; exit 0
+          done
+          echo "ready=yes" >> "$GITHUB_OUTPUT"
+      - if: steps.images.outputs.ready == 'yes'
+        run: bash test/site.sh
+
+  release: # a new release for every push to main, once the tests above pass
+    needs: [test, site]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    outputs: { version: "${{ steps.next.outputs.version }}" }
+    concurrency: { group: release, cancel-in-progress: false } # one at a time, so two never get the same number
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 } # all tags and commits
+      - id: next
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          # The number after the last release: v1.0.4 becomes v1.0.5. For a bigger step, put [minor] or [major] in a commit message
+          have=$(git tag --points-at HEAD 'v*' | tail -n 1)
+          if [ -n "$have" ]; then echo "::notice::This commit already has a release"; echo "version=${have#v}" >> "$GITHUB_OUTPUT"; exit 0; fi
+          last=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
+          commits=$(git log --format=%B ${last:+"$last.."}HEAD)
+          IFS=. read -r major minor patch <<< "${last#v}"
+          if [ -z "$last" ]; then version=1.0.0
+          elif [[ $commits == *"[major]"* ]]; then version=$((major + 1)).0.0
+          elif [[ $commits == *"[minor]"* ]]; then version=$major.$((minor + 1)).0
+          else version=$major.$minor.$((patch + 1)); fi
+          git log --no-merges --format='- %s (%h)' ${last:+"$last.."}HEAD > "$RUNNER_TEMP/notes.md"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "v$version" --notes-file "$RUNNER_TEMP/notes.md"
+          echo "version=$version" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,8 @@
+.env
+*.pem
+*.dump
+node_modules/
+.wrangler/
+.dev.vars
+payment-qr/
+versions.env

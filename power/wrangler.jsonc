@@ -1,0 +1,17 @@
+{
+  // The power switch for the server. Set up and update: docs/GO_LIVE.md
+  "name": "tweenly-power",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "observability": { "enabled": true },
+  // Created by the first "wrangler deploy", which writes its id here
+  "kv_namespaces": [{ "binding": "POWER" }],
+  "vars": {
+    "AWS_REGION": "ap-southeast-2",
+    "INSTANCE_ID": "i-0bb834d0716b1f127",
+    "API_URL": "https://api.tweenly.jianofreo.com"
+  }
+  // Secrets, never in Git: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, POWER_KEY, POWER_PASSWORD
+}

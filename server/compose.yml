@@ -1,0 +1,114 @@
+# The live server: ~/tweenly-live. Only ready images, no source code. Every service repository publishes its own image and
+# updates only itself, with deploy.sh. The versions are in versions.env, which deploy.sh writes.
+#
+# No depends_on: after a night asleep Docker starts the containers in any order, and each one waits for the others by itself.
+name: tweenly
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" } # logs must not fill the disk
+
+# Let Neon sleep when nobody uses the app (the free plan has limited compute hours)
+x-neon: &neon
+  MANAGEMENT_HEALTH_DB_ENABLED: "false"
+  SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE: "0"
+  SPRING_DATASOURCE_HIKARI_IDLE_TIMEOUT: "60000"
+  SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "5"
+
+services:
+  media-service:
+    image: ${IMAGES:-ghcr.io/compile-machines}/tweenly-media-service:${MEDIA_SERVICE_VERSION:-latest}
+    environment:
+      <<: *neon
+      DB_URL: ${MEDIA_DB_URL:?Set MEDIA_DB_URL in .env}
+      FILE_ROOT: /data
+      # Finished videos move here. Empty = they stay on the disk
+      R2_ENDPOINT: ${R2_ENDPOINT:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      # Strangers must not be able to fill the disk quickly
+      SPRING_SERVLET_MULTIPART_MAXFILESIZE: 500MB
+      SPRING_SERVLET_MULTIPART_MAXREQUESTSIZE: 500MB
+    volumes: ["data:/data"]
+    healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8082/actuator/health"], interval: 5s, timeout: 5s, retries: 40 }
+    mem_limit: 2g
+    restart: unless-stopped
+    logging: *logging
+
+  engine:
+    image: ${IMAGES:-ghcr.io/compile-machines}/tweenly-engine:${ENGINE_VERSION:-latest}
+    environment:
+      ENGINE_KEY: ${INTERNAL_KEY:?Set INTERNAL_KEY in .env} # with a key it only takes chunks from job-service
+      ENGINE_THREADS: "2" # processor threads ffmpeg may use for one chunk
+      FLOW_PRESET: medium
+      FLOW_MAX_SIDE: "640"
+    volumes: ["data:/data"]
+    mem_limit: ${ENGINE_MEM_LIMIT:-4g}
+    restart: unless-stopped
+    logging: *logging
+
+  job-service:
+    image: ${IMAGES:-ghcr.io/compile-machines}/tweenly-job-service:${JOB_SERVICE_VERSION:-latest}
+    environment:
+      <<: *neon
+      DB_URL: ${JOBS_DB_URL:?Set JOBS_DB_URL in .env}
+      MEDIA_GRPC_TARGET: media-service:9082
+      ENGINE_GRPC_TARGET: engine:9000
+      ENGINE_KEY: ${INTERNAL_KEY:?Set INTERNAL_KEY in .env}
+      ENGINE_THREADS: "2" # chunks at the same time
+      FILE_ROOT: /data
+      CHUNK_SECONDS: "2"
+      BFF_EVENTS_URL: http://bff:5000/internal/job-events
+      INTERNAL_KEY: ${INTERNAL_KEY:?Set INTERNAL_KEY in .env}
+      # Only the starting value: change it on /admin, Controls, like the limits of each plan
+      STORAGE_LIMIT_GB: ${STORAGE_LIMIT_GB:-0}
+    volumes: ["data:/data"]
+    healthcheck: { test: ["CMD", "curl", "-fs", "http://localhost:8081/actuator/health"], interval: 5s, timeout: 5s, retries: 40 }
+    mem_limit: 1g
+    restart: unless-stopped
+    logging: *logging
+
+  bff:
+    image: ${IMAGES:-ghcr.io/compile-machines}/tweenly-bff:${BFF_VERSION:-latest}
+    environment:
+      PORT: "5000"
+      NODE_ENV: production
+      JOB_SERVICE_URL: http://job-service:8081
+      MEDIA_SERVICE_URL: http://media-service:8082
+      INTERNAL_KEY: ${INTERNAL_KEY:?Set INTERNAL_KEY in .env}
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET in .env}
+      POWER_KEY: ${POWER_KEY:-}
+      CORS_ORIGIN: https://${SITE_HOST:?Set SITE_HOST in .env}
+      APP_URL: https://${SITE_HOST:?Set SITE_HOST in .env}
+      # Starting values. Everything below can be changed on /admin, Settings
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      PAYMENT_QR_DIR: /payment-qr
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-Tweenly}
+      PRO_PRICE_PHP: ${PRO_PRICE_PHP:-499}
+    volumes: ["./payment-qr:/payment-qr:ro"]
+    restart: unless-stopped
+    logging: *logging
+
+  # The only public door. Gets and renews a free HTTPS certificate by itself
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      API_HOST: ${API_HOST:?Set API_HOST in .env}
+      SITE_HOST: ${SITE_HOST:?Set SITE_HOST in .env}
+      PAGES_HOST: ${PAGES_HOST:?Set PAGES_HOST in .env}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  data:
+  caddy-data:

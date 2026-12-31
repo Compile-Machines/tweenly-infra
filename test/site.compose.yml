@@ -1,0 +1,38 @@
+# For test/site.sh: the server's own compose.yml with empty databases and a stand-in for Cloudflare R2. It never touches Neon.
+services:
+  postgres:
+    image: postgres:17
+    environment: { POSTGRES_PASSWORD: test, POSTGRES_DB: jobs_db }
+    configs: [{ source: media-db, target: /docker-entrypoint-initdb.d/media.sql }]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "postgres", "-d", "media_db"], interval: 2s, retries: 60 }
+    restart: unless-stopped
+
+  r2: # SeaweedFS speaks the same S3 language as R2, and checks the signatures too
+    image: chrislusf/seaweedfs:3.97
+    command: ["server", "-dir=/data", "-s3", "-s3.port=9000", "-s3.config=/etc/s3.json", "-volume.max=5", "-master.volumeSizeLimitMB=100"]
+    configs: [{ source: s3, target: /etc/s3.json }]
+    ports: ["127.0.0.1:19000:9000"]
+    restart: unless-stopped
+
+  media-service:
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/media_db?user=postgres&password=test
+      R2_ENDPOINT: http://r2:9000
+      R2_BUCKET: tweenly
+      R2_ACCESS_KEY_ID: test-key
+      R2_SECRET_ACCESS_KEY: test-secret
+    depends_on: { postgres: { condition: service_healthy } }
+
+  job-service:
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/jobs_db?user=postgres&password=test
+    depends_on: { postgres: { condition: service_healthy } }
+
+  bff:
+    volumes: !reset []
+    ports: ["127.0.0.1:18080:5000"]
+
+configs:
+  media-db: { content: "CREATE DATABASE media_db;" }
+  s3:
+    content: '{"identities":[{"name":"test","credentials":[{"accessKey":"test-key","secretKey":"test-secret"}],"actions":["Admin","Read","Write","List"]}]}'

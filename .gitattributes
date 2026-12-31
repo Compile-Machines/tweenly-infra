@@ -1,0 +1,2 @@
+# Everything here runs on Linux: Windows line endings would break it
+* text=auto eol=lf
