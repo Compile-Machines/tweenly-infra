@@ -5,7 +5,6 @@ tweenly.jianofreo.com      Cloudflare Pages: the website, always open
                            Cloudflare Worker: the power switch (power)
 api.tweenly.jianofreo.com  EC2 server, 13.238.32.62: Caddy, bff, job-service, media-service, engine
                            finished videos go to R2, and visitors download them from there
-infiniteflow.jianofreo.com the version before this one, on the same server, with its own accounts and videos
 ```
 
 The server sleeps after 20 minutes in which nobody does anything, and anybody can wake it in 1 to 2 minutes. It is awake for at most the hours a day you allow. Every service updates itself from its own repository ([UPDATING.md](UPDATING.md)); a push to this one changes nothing on the server.
@@ -14,7 +13,7 @@ The server sleeps after 20 minutes in which nobody does anything, and anybody ca
 
 ## Set it up (once)
 
-Commands are for PowerShell, in the folder of this repository. The site stays online until step 6, and is away for about a minute then.
+Commands are for PowerShell, in the folder of this repository. 
 
 ### 1. Merge, in this order
 
@@ -71,16 +70,16 @@ cd ..
 
 ### 6. The server
 
-1. **Neon**, SQL editor of the same project: `CREATE DATABASE tweenly_jobs;` and `CREATE DATABASE tweenly_media;`. They start empty: accounts of the old site don't come along. Write down who still has paid Pro days, to add them on `/admin` later.
-2. **Hostinger**, DNS: add two **A** records, `api.tweenly` and `infiniteflow`, with `13.238.32.62`. Leave `tweenly` as it is.
-3. `JianoFreo/tweenly` on GitHub must stay archived, so its old **Deploy** can't start. And give the server 4 GB of swap, because both versions making videos at once can need more memory than it has:
+1. **Neon**, SQL editor: `CREATE DATABASE tweenly_jobs;` and `CREATE DATABASE tweenly_media;`. The services create their own tables. Copy the connection string of the project.
+2. **Hostinger**, DNS: an **A** record `api.tweenly` with the address of the server.
+3. The server needs Docker, 5 GB of free disk and 2.5 GB of free memory. 4 GB of swap helps with large videos:
 
    ```bash
    sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
    echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
    ```
 
-4. Copy the files and start the move. It asks for the Pages address and the R2 keys:
+4. Copy the files and start it. It asks for the connection string, the admin login and the R2 key:
 
    ```powershell
    $key = "$HOME\Downloads\tweenly (1).pem"
@@ -90,7 +89,7 @@ cd ..
    ssh -t -i $key $server "bash tweenly-live/setup.sh"
    ```
 
-   The last line must say **DONE**. If it says **STOPPED**, the old site is still at its address or got it back.
+   The last line must say **DONE**. If it says **STOPPED**, fix what it says and run it again.
 5. Give the power switch the key from the server. From then on it lets the server sleep:
 
    ```powershell
@@ -102,7 +101,7 @@ cd ..
 ### 7. The website's own address
 
 1. In the Pages project: **Custom domains** > add `tweenly.jianofreo.com`. This has to come first.
-2. **Hostinger**, DNS: delete the **A** record `tweenly`, and add a **CNAME** record `tweenly` with `tweenly.pages.dev`. The nameservers stay at Hostinger.
+2. **Hostinger**, DNS: a **CNAME** record `tweenly` with `tweenly.pages.dev`. The nameservers stay at Hostinger.
 
 ### 8. Automatic updates
 
@@ -130,24 +129,19 @@ cd ..
 
 ### 9. Finish
 
-1. `/admin`: enter the price, QR images and alerts under **Settings**, and the Pro days from step 6.
-2. `/admin` > **Server**: set it to **On** for the first day, then to **Auto**.
-3. In Neon, reset the database password. Put the new one into both database lines on the server ([UPDATING.md](UPDATING.md), **A**), and into `~/tweenly/infra/.env` too, for the old version.
+1. `/admin` > **Settings**: the price, QR images, alerts and email.
+2. `/admin` > **Server**: **Auto**, and the hours a day you allow. **On** has the same daily limit: set 24 hours if it must not sleep at all.
 
-## Giving the old site its address back
+## Moving to another server
 
-Turn the power switch off first, because it gets no answer from the old site and would stop the server after 15 minutes. In `power`: `npx wrangler@4 secret delete POWER_KEY`. Replace the CNAME `tweenly` at Hostinger by an **A** record with `13.238.32.62`. Then on the server:
+For example when the AWS plan ends. Accounts are in Neon and videos in R2, so both stay.
 
-```bash
-cd ~/tweenly-live && docker compose --env-file .env --env-file versions.env stop
-cd ~/tweenly && cp infra/.env.before-move infra/.env
-old="docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml"
-$old up -d --no-build --no-deps backend && $old restart frontend && $old start caddy
-```
+1. On the old server: `bash ~/tweenly-live/deploy.sh backup`, and wait until no video is being made. Then `docker stop $(docker ps -q)`.
+2. Copy `~/tweenly-live/.env` to the same folder on the new server, and do step 6 there. With that file `setup.sh` asks nothing.
+3. Change `INSTANCE_ID` in `power/wrangler.jsonc` and the id in `power/aws-policy.json`, then step 4. In the workflow of each service, change the public identity of the server (`SERVER`), and do step 8 again.
 
 ## Good to know
 
-- `infiniteflow` sleeps together with the new site, and only the new site can wake it. People who only use the old one don't keep the server awake.
 - AWS closes a Free plan account after 6 months or when the credits run out, unless you upgrade. Videos in R2 and accounts in Neon stay.
 - R2 has no spending limit. The storage limit on `/admin`, **Controls**, keeps it under the free 10 GB.
 - People who only look around in the app keep the server awake too, and use up the daily hours. Then Pro accounts also wait until midnight. Allow more hours on `/admin`, **Server**.

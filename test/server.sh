@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The real setup.sh and deploy.sh, with a local registry, a local Postgres, small stand-ins for the services and a pretend old
-# version. Takes about 4 minutes, and uses ports 80, 443, 5555 and 8443.
+# The real setup.sh and deploy.sh, with a local registry, a local Postgres, and small stand-ins for the services.
+# Takes about 3 minutes, and uses ports 80, 443 and 5555.
 #
 #   bash test/server.sh
 
@@ -12,16 +12,14 @@ ok() { echo "ok    $*"; }; bad() { echo "FAIL  $*"; FAILED=1; }
 clean() {
   docker ps -aq --filter name=^tweenly- --filter name=^twt- | xargs -r docker rm -fv >/dev/null 2>&1
   docker volume rm tweenly_data tweenly_caddy-data >/dev/null 2>&1
-  docker network rm $N twt-old_default >/dev/null 2>&1
+  docker network rm $N >/dev/null 2>&1
   docker images --format '{{.Repository}}:{{.Tag}}' | grep "^$R/" | xargs -r docker rmi >/dev/null 2>&1
   cd / && rm -rf "$T"
 }
 trap clean EXIT
-mkdir -p $T/live $T/old/infra/payment-qr $T/bin $T/stub; cd $T
-docker network create $N >/dev/null 2>&1; docker rm -fv twt-reg twt-pages >/dev/null 2>&1
+mkdir -p $T/live $T/bin $T/stub; cd $T
+docker network create $N >/dev/null 2>&1; docker rm -fv twt-reg >/dev/null 2>&1
 docker run -d --name twt-reg --tmpfs /var/lib/registry -p 127.0.0.1:5555:5000 registry:2 >/dev/null
-printf 'pages.test {\n tls internal\n respond /docs "website" 200\n respond 404\n}\n' > pages.caddy
-docker run -d --name twt-pages --network $N --network-alias pages.test -p 127.0.0.1:8443:443 -v $T/pages.caddy:/etc/caddy/Caddyfile:ro caddy:2-alpine >/dev/null
 cat > stub/Caddyfile <<'C'
 {
   auto_https off
@@ -60,60 +58,28 @@ sql() { docker exec twt-pg psql -qAtU postgres tweenly_jobs -c "$1"; }
 sql "CREATE TABLE users(id int primary key, email text); INSERT INTO users VALUES (1,'first')"
 export PG_IMAGE=postgres:17 DOCKER_RUN_OPTIONS="--network $N"
 echo "prepared"
-# The old version: a Caddy on the public ports
-printf 'site.test:443 {\n tls internal\n reverse_proxy frontend:80\n}\n' > old/infra/Caddyfile
-printf ':80 {\n handle /api/* {\n  reverse_proxy backend:5000\n }\n handle {\n  respond "old"\n }\n}\n' > old/infra/website.caddy
-printf ':5000 {\n respond /api/health ok 200\n respond /api/url {$APP_URL}\n}\n' > old/infra/backend.caddy
-cat > old/infra/docker-compose.yml <<'Y'
-name: twt-old
-services:
-  job-service: { image: caddy:2-alpine, command: ["sleep","infinity"], restart: unless-stopped }
-  frontend: { image: caddy:2-alpine, volumes: ["./website.caddy:/etc/caddy/Caddyfile:ro"], restart: unless-stopped }
-  backend:
-    image: caddy:2-alpine
-    environment: { APP_URL: "${FRONTEND_URL:-https://site.test}" }
-    volumes: ["./backend.caddy:/etc/caddy/Caddyfile:ro"]
-    restart: unless-stopped
-Y
-cat > old/infra/docker-compose.prod.yml <<'Y'
-services:
-  caddy: { image: caddy:2-alpine, ports: ["80:80","443:443"], volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"], restart: unless-stopped }
-Y
-printf "JOBS_DB_URL='jdbc:postgresql://twt-pg:5432/jobs_db?user=postgres&password=test'\r\nMEDIA_DB_URL='jdbc:postgresql://twt-pg:5432/media_db?user=postgres&password=test'\nADMIN_EMAIL=a@b.co\nADMIN_PASSWORD=long-admin-password\nINTERNAL_KEY=old\n" > old/infra/.env
-(cd old && docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml up -d >/dev/null 2>&1)
-
 cp $SRC/{compose.yml,Caddyfile,deploy.sh,setup.sh} live/
 # Only for this test: own certificates, the test network
-sed -i -E 's/^(\{\$(API|SITE|OLD)_HOST\} \{)/\1\n\ttls internal/; s/(header_up Host.*)/\1\n\t\ttransport http {\n\t\t\ttls_insecure_skip_verify\n\t\t}/' live/Caddyfile
+sed -i -E 's/^(\{\$API_HOST\} \{)/\1\n\ttls internal/' live/Caddyfile
 printf '\nnetworks: { default: { name: twt, external: true } }\n' >> live/compose.yml
 printf '#!/bin/sh\necho "10.0.0.1 STREAM $2"\n' > bin/getent; chmod +x bin/getent
-printf '#!/bin/bash\nif [[ "$*" == *pages.test/docs* ]]; then exec /usr/bin/curl --connect-to pages.test:443:127.0.0.1:8443 "$@"; fi\nexec /usr/bin/curl "$@"\n' > bin/curl; chmod +x bin/curl
-export PATH=$T/bin:$PATH OLD=$T/old API_HOST=api.test SITE_HOST=site.test OLD_HOST=old.test OLD_UPSTREAM=twt-old-frontend-1:80 SERVER_IP=10.0.0.1 CURL_OPTIONS=-k IMAGES=$R TRIES=5 WAIT=1
-export PAGES_HOST=https://pages.test/ R2_ENDPOINT=http://twt-r2:9000/tweenly R2_BUCKET=tweenly R2_ACCESS_KEY_ID=test-key R2_SECRET_ACCESS_KEY=test-secret
+export PATH=$T/bin:$PATH API_HOST=api.test SITE_HOST=site.test SERVER_IP=10.0.0.1 CURL_OPTIONS=-k IMAGES=$R TRIES=5 WAIT=1
+export ADMIN_EMAIL=a@b.co ADMIN_PASSWORD=long-admin-password R2_ENDPOINT=http://twt-r2:9000/tweenly R2_BUCKET=tweenly R2_ACCESS_KEY_ID=test-key R2_SECRET_ACCESS_KEY=test-secret
 get() { /usr/bin/curl -ks -m 10 -o /dev/null -w '%{http_code} %{redirect_url}' --resolve $1:443:127.0.0.1 https://$1$2; }
-page() { /usr/bin/curl -ks -m 10 --resolve $1:443:127.0.0.1 https://$1$2; }
-old_up() { [ "$(page site.test /x)" = old ] && [ "$(page site.test /api/url)" = https://site.test ]; }
-old_moved() { [ "$(page old.test /x)" = old ] && [ "$(page old.test /api/url)" = https://old.test ]; }
-old_id() { docker inspect -f '{{.Id}}' twt-old-$1-1; }
 D="bash $T/live/deploy.sh"
 
-echo "--- a service that does not start must leave the old site alone"
+echo "--- setting up an empty server"
+NEON_URL=https://wrong bash live/setup.sh > s0.log 2>&1; [ $? = 1 ] && grep -q "must look like" s0.log && [ ! -e live/.env ] && ok "wrong connection string: nothing written" || { bad "connection string"; tail -5 s0.log; }
+export NEON_URL='postgresql://postgres:test@twt-pg:5432/postgres?sslmode=disable'
 sed -i 's/300/20/' live/setup.sh
-bash live/setup.sh > s1.log 2>&1; [ $? = 1 ] && grep -q "old version is running" s1.log && old_up && ok "failed start: old site untouched" || { bad "failed start"; tail -5 s1.log; }
+bash live/setup.sh > s1.log 2>&1; [ $? = 1 ] && grep -q "did not start" s1.log && [ -s live/failed.log ] && [ -z "$(docker ps -q --filter name=^tweenly-)" ] && ok "a broken service: stopped, with logs" || { bad "failed start"; tail -5 s1.log; }
 build job-service latest
-unset PAGES_HOST R2_ENDPOINT R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY # only for the questions of the first run
-echo "--- new version breaks after the switch"
-cp live/Caddyfile good.caddy; echo 'broken {{{' > live/Caddyfile
-bash live/setup.sh > s2.log 2>&1; [ $? = 1 ] && grep -q "starting the old version again" s2.log && old_up && ok "broken after the switch: old site is back" || { bad "put back"; tail -5 s2.log; }
-cat good.caddy > live/Caddyfile
-w=$(old_id frontend)$(old_id job-service)
-bash live/setup.sh > s3.log 2>&1; grep -q "DONE" s3.log && ! grep -q "WARNING\|POWER_KEY" s3.log && ok "setup: DONE" || { bad setup; tail -8 s3.log; }
-old_moved && [ "$(old_id frontend)$(old_id job-service)" = "$w" ] && ok "the old version has its own address, and its job-service kept running" || bad "old address: $(page old.test /x) $(page old.test /api/url)"
-grep -q "^ADMIN_PASSWORD=long-admin-password$" old/infra/.env && ! grep -q FRONTEND_URL old/infra/.env.before-move && ok "old settings: complete, with a copy" || bad "old settings"
-[ "$(stat -c %a live/.env)" = 600 ] && grep -q "tweenly_jobs?user" live/.env && ! grep -q "INTERNAL_KEY=old" live/.env && grep -q "R2_ENDPOINT=http://twt-r2:9000$" live/.env && ok "settings: private, own databases and keys" || bad settings
-[ "$(get api.test /api/health)" = "200 " ] && [ "$(get site.test /docs)" = "200 " ] && [ "$(get api.test /x)" = "302 https://site.test/developers" ] && ok "addresses" || bad "addresses $(get api.test /x)"
+unset NEON_URL ADMIN_EMAIL ADMIN_PASSWORD R2_ENDPOINT R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY # the second time it asks nothing
+bash live/setup.sh > s3.log 2>&1 </dev/null; grep -q "DONE" s3.log && ! grep -q "test-secret\|long-admin" s3.log && ok "setup: DONE" || { bad setup; tail -8 s3.log; }
+[ "$(stat -c %a live/.env)" = 600 ] && grep -q "^JOBS_DB_URL=jdbc:postgresql://twt-pg:5432/tweenly_jobs?user=postgres&password=test&sslmode=disable$" live/.env && grep -q "/tweenly_media?user" live/.env && grep -q "^ADMIN_PASSWORD=long-admin-password$" live/.env && grep -q "R2_ENDPOINT=http://twt-r2:9000$" live/.env && ok "settings: private and complete" || bad settings
+[ "$(get api.test /api/health)" = "200 " ] && [ "$(get api.test /x)" = "302 https://site.test/developers" ] && ok "addresses" || bad "addresses $(get api.test /x)"
 [ "$(get api.test /internal/job-events)" = "302 https://site.test/developers" ] && ok "/internal is closed" || bad internal
-bash live/setup.sh > s4.log 2>&1; grep -q "done already" s4.log && ok "setup twice is refused" || bad "twice"
+bash live/setup.sh > s4.log 2>&1; grep -q "runs here already" s4.log && ok "setup twice is refused" || bad "twice"
 
 echo "--- updates"
 id() { docker inspect -f '{{.Id}}' tweenly-$1-1; }
@@ -146,10 +112,7 @@ act 2 0; (sleep 5; act 0 0) & $D engine 1.0.1 > d8.log 2>&1; grep -q "waiting fo
 act 2 0; $D bff 1.0.1 2>&1 | grep -q "waiting for" && bad "bff waits for nothing" || ok "bff doesn't wait for videos, they continue without it"
 docker images --format '{{.Tag}}' $R/tweenly-bff | tr '\n' ' '; echo "<- kept bff versions"
 echo "--- after a night asleep"
-x=$(docker ps -q --filter name=^tweenly- --filter name=^twt-old- | shuf); docker stop -t 2 $x >/dev/null; for i in $x; do docker start $i >/dev/null; done; sleep 4
-[ "$(get api.test /api/health)" = "200 " ] && old_moved && ok "starts by itself in any order" || bad boot
+x=$(docker ps -q --filter name=^tweenly- | shuf); docker stop -t 2 $x >/dev/null; for i in $x; do docker start $i >/dev/null; done; sleep 4
+[ "$(get api.test /api/health)" = "200 " ] && ok "starts by itself in any order" || bad boot
 echo "ADMIN_EMAIL=new@b.co" >> live/.env; $D settings > d7.log 2>&1; grep -q "LIVE: the new settings" d7.log && docker exec tweenly-bff-1 printenv ADMIN_EMAIL | grep -q new@ && ok "new settings" || { bad settings2; tail -5 d7.log; }
-echo "--- the old version is removed one day"
-(cd old && docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml down >/dev/null 2>&1); docker restart -t 2 tweenly-caddy-1 >/dev/null; sleep 3
-[ "$(get api.test /api/health)" = "200 " ] && ok "the new one doesn't need it" || bad "needs the old one"
 [ -z "$FAILED" ] && echo "ALL GOOD" || { echo "THERE ARE FAILURES"; exit 1; }
