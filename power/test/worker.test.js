@@ -7,11 +7,12 @@ const HOUR = 60 * MINUTE;
 const PASSWORD = "a-long-power-password";
 
 /** A pretend AWS, website, storage and clock. */
-let now, server, site, store, calls, power;
+let now, server, site, shown, store, calls, power;
 beforeEach(() => {
   now = Date.parse("2027-01-10T02:00:00Z"); // 10:00 in Manila
   server = { state: "stopped", startedAt: 0 };
   site = { up: true, running: 0, uploads: 0, idleSeconds: 0 };
+  shown = { plans: { pro: { maxFactor: 8 } } };
   store = new Map();
   calls = [];
   const env = {
@@ -23,6 +24,7 @@ beforeEach(() => {
     if (url.startsWith("https://api.test")) {
       if (server.state !== "running" || !site.up) throw new Error("no answer");
       if (url.endsWith("/health")) return new Response("{}");
+      if (url.endsWith("/api/site")) return shown ? Response.json(shown) : new Response("{}", { status: 404 });
       assert.equal(options.headers["x-power-key"], "power-key");
       return Response.json(site);
     }
@@ -166,6 +168,19 @@ test("a short problem is forgotten", async () => {
   site.up = false;
   await pass(15);
   assert.equal(server.state, "running");
+});
+
+test("the public pages get the mode, the hours and the site's last settings, also while it sleeps", async () => {
+  assert.deepEqual(await get("/site"), { mode: "auto", hoursPerDay: 4, site: null });
+  await post("/wake");
+  await pass(5, { idleSeconds: 0 });
+  shown = { plans: { pro: { maxFactor: 6 } } };
+  await pass(5, { idleSeconds: 0 });
+  shown = null; // a broken or older website: what is known stays
+  await pass(20);
+  assert.equal(server.state, "stopped");
+  await admin({ mode: "off", hoursPerDay: 6, keepAwakeMinutes: 0 });
+  assert.deepEqual(await get("/site"), { mode: "off", hoursPerDay: 6, site: { plans: { pro: { maxFactor: 6 } } } });
 });
 
 test("off beats everything", async () => {
