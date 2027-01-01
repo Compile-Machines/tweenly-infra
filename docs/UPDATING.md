@@ -9,7 +9,7 @@ Only `main` counts. A push to another branch, or an open pull request, runs the 
 | Repository | After a push or merge to its `main` |
 | --- | --- |
 | `tweenly-bff`, `tweenly-job-service`, `tweenly-media-service`, `tweenly-engine` | Tests, a new release, an image with that version, then only that service on the server is updated |
-| `tweenly-ui` | Cloudflare Pages builds and publishes the website |
+| `tweenly-ui` | A build test, a new release, then the website at Cloudflare Pages is updated |
 | `tweenly-infra` (this one) | Tests and a new release. Nothing goes live |
 | `tweenly-aiws` | It is only the workspace. Nothing goes live |
 

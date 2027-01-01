@@ -5,6 +5,7 @@ tweenly.jianofreo.com      Cloudflare Pages: the website, always open
                            Cloudflare Worker: the power switch (power)
 api.tweenly.jianofreo.com  EC2 server, 13.238.32.62: Caddy, bff, job-service, media-service, engine
                            finished videos go to R2, and visitors download them from there
+infiniteflow.jianofreo.com the version before this one, on the same server, with its own accounts and videos
 ```
 
 The server sleeps after 20 minutes in which nobody does anything, and anybody can wake it in 1 to 2 minutes. It is awake for at most the hours a day you allow. Every service updates itself from its own repository ([UPDATING.md](UPDATING.md)); a push to this one changes nothing on the server.
@@ -46,25 +47,39 @@ npx wrangler@4 secret put POWER_PASSWORD
 cd ..
 ```
 
-`deploy` prints the address of the Worker, like `https://tweenly-power.NAME.workers.dev`, and writes the id of its storage into `wrangler.jsonc`: commit that. `POWER_KEY` follows in step 6. Until then it leaves the server alone.
+`deploy` prints the address of the Worker, like `https://tweenly-power.NAME.workers.dev`. `POWER_KEY` follows in step 6. Until then it leaves the server alone.
 
 ### 5. The website on Cloudflare Pages
 
-**Workers & Pages** > **Create** > **Pages** > connect `tweenly-ui`. Build command `npm run build`, output folder `dist`, and these variables:
+1. Make an empty project. Without `--force`, AI tools get a Workers project instead, and that can't use an address whose nameservers are at Hostinger:
 
-| Variable | Value |
-| --- | --- |
-| `NODE_VERSION` | `24` |
-| `VITE_API_BASE_URL` | `https://api.tweenly.jianofreo.com` |
-| `VITE_POWER_URL` | the address from step 4 |
+   ```powershell
+   npx wrangler@4 pages project create tweenly --production-branch main --force
+   ```
 
-Note its address, `something.pages.dev`. A push to `main` of `tweenly-ui` updates it from now on. Under **Settings** > **Builds**, turn off preview deployments if you don't need them.
+2. Cloudflare > **Manage account** > **Account API tokens**: a token with only the permission **Cloudflare Pages: Edit**.
+3. In `tweenly-ui`, with GitHub's tool `gh`. The first command asks for the token:
+
+   ```powershell
+   gh secret set CLOUDFLARE_API_TOKEN -R Compile-Machines/tweenly-ui
+   gh variable set CLOUDFLARE_ACCOUNT_ID -R Compile-Machines/tweenly-ui --body "ACCOUNT ID"
+   gh variable set POWER_URL -R Compile-Machines/tweenly-ui --body "the address from step 4"
+   gh variable set DEPLOY -R Compile-Machines/tweenly-ui --body true
+   ```
+
+4. Push to `main` of `tweenly-ui`, or re-run its last workflow. Every push to `main` puts the website online from now on: `https://tweenly.pages.dev`.
 
 ### 6. The server
 
 1. **Neon**, SQL editor of the same project: `CREATE DATABASE tweenly_jobs;` and `CREATE DATABASE tweenly_media;`. They start empty: accounts of the old site don't come along. Write down who still has paid Pro days, to add them on `/admin` later.
-2. **Hostinger**, DNS: add an **A** record `api.tweenly` with `13.238.32.62`. Leave `tweenly` as it is.
-3. In `JianoFreo/tweenly` on GitHub: **Actions** > **Deploy** > **...** > **Disable workflow**.
+2. **Hostinger**, DNS: add two **A** records, `api.tweenly` and `infiniteflow`, with `13.238.32.62`. Leave `tweenly` as it is.
+3. `JianoFreo/tweenly` on GitHub must stay archived, so its old **Deploy** can't start. And give the server 4 GB of swap, because both versions making videos at once can need more memory than it has:
+
+   ```bash
+   sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+   ```
+
 4. Copy the files and start the move. It asks for the Pages address and the R2 keys:
 
    ```powershell
@@ -75,58 +90,64 @@ Note its address, `something.pages.dev`. A push to `main` of `tweenly-ui` update
    ssh -t -i $key $server "bash tweenly-live/setup.sh"
    ```
 
-   The last lines must say **DONE** and show `POWER_KEY`. If it says **STOPPED**, the old site is still running or was started again.
-5. Give the power switch that key. From then on it lets the server sleep:
+   The last line must say **DONE**. If it says **STOPPED**, the old site is still at its address or got it back.
+5. Give the power switch the key from the server. From then on it lets the server sleep:
 
    ```powershell
    cd power
-   npx wrangler@4 secret put POWER_KEY
+   ssh -i $key $server "sed -n 's/^POWER_KEY=//p' ~/tweenly-live/.env" | npx wrangler@4 secret put POWER_KEY
    cd ..
    ```
 
 ### 7. The website's own address
 
 1. In the Pages project: **Custom domains** > add `tweenly.jianofreo.com`. This has to come first.
-2. **Hostinger**, DNS: delete the **A** record `tweenly`, and add a **CNAME** record `tweenly` with `something.pages.dev`. The nameservers stay at Hostinger.
+2. **Hostinger**, DNS: delete the **A** record `tweenly`, and add a **CNAME** record `tweenly` with `tweenly.pages.dev`. The nameservers stay at Hostinger.
 
 ### 8. Automatic updates
 
 1. Make a new key without a password, and allow it to start only the update script:
 
    ```powershell
-   ssh-keygen -t ed25519 -C tweenly-deploy -f "$HOME\.ssh\tweenly_deploy"
-   $line = 'command="bash ~/tweenly-live/deploy.sh",restrict ' + (Get-Content "$HOME\.ssh\tweenly_deploy.pub")
+   ssh-keygen -t ed25519 -C tweenly-deploy -f "$HOME\.ssh\tweenly_infra_deploy"
+   $line = 'command="bash ~/tweenly-live/deploy.sh",restrict ' + (Get-Content "$HOME\.ssh\tweenly_infra_deploy.pub")
    $line | ssh -i $key $server "sed -i '/tweenly-deploy/d' ~/.ssh/authorized_keys; echo >> ~/.ssh/authorized_keys; tr -d '\r' >> ~/.ssh/authorized_keys; tail -n 1 ~/.ssh/authorized_keys"
    ```
 
    The first command also asks for a password twice: press Enter. The last one removes the old deploy key and shows the new line.
-2. On GitHub, **Compile-Machines** > **Settings** > **Secrets and variables** > **Actions**, for public repositories:
+2. Give the four services what they need. `DEPLOY` comes last:
 
-   | | Name | Value |
-   | --- | --- | --- |
-   | Secret | `DEPLOY_SSH_KEY` | everything in the file `tweenly_deploy` (not `.pub`) |
-   | Secret | `POWER_PASSWORD` | the power password |
-   | Variable | `POWER_URL` | the address of the Worker |
-   | Variable | `DEPLOY` | `true` |
+   ```powershell
+   $power = Read-Host "Power password"
+   foreach ($repo in "bff", "job-service", "media-service", "engine") {
+     $r = "Compile-Machines/tweenly-$repo"
+     Get-Content -Raw "$HOME\.ssh\tweenly_infra_deploy" | gh secret set DEPLOY_SSH_KEY -R $r
+     $power | gh secret set POWER_PASSWORD -R $r
+     gh variable set POWER_URL -R $r --body "the address from step 4"
+     gh variable set DEPLOY -R $r --body true
+   }
+   ```
 
 ### 9. Finish
 
 1. `/admin`: enter the price, QR images and alerts under **Settings**, and the Pro days from step 6.
 2. `/admin` > **Server**: set it to **On** for the first day, then to **Auto**.
-3. In Neon, reset the database password. Put the new one into both database lines on the server ([UPDATING.md](UPDATING.md), **A**), and into `~/tweenly/infra/.env` too, in case you go back.
+3. In Neon, reset the database password. Put the new one into both database lines on the server ([UPDATING.md](UPDATING.md), **A**), and into `~/tweenly/infra/.env` too, for the old version.
 
-## Going back to the old site
+## Giving the old site its address back
 
-Replace the CNAME `tweenly` at Hostinger by an **A** record with `13.238.32.62`, set the server to **On**, and:
+Turn the power switch off first, because it gets no answer from the old site and would stop the server after 15 minutes. In `power`: `npx wrangler@4 secret delete POWER_KEY`. Replace the CNAME `tweenly` at Hostinger by an **A** record with `13.238.32.62`. Then on the server:
 
-```powershell
-ssh -i $key $server "cd ~/tweenly-live && docker compose --env-file .env --env-file versions.env stop; cd ~/tweenly && docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml start"
+```bash
+cd ~/tweenly-live && docker compose --env-file .env --env-file versions.env stop
+cd ~/tweenly && cp infra/.env.before-move infra/.env
+old="docker compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml"
+$old up -d --no-build --no-deps backend && $old restart frontend && $old start caddy
 ```
-
-The power switch gets no answer from the old site and would stop the server after 15 minutes. Turn it off first, in `power`: `npx wrangler@4 secret delete POWER_KEY`.
 
 ## Good to know
 
+- `infiniteflow` sleeps together with the new site, and only the new site can wake it. People who only use the old one don't keep the server awake.
 - AWS closes a Free plan account after 6 months or when the credits run out, unless you upgrade. Videos in R2 and accounts in Neon stay.
 - R2 has no spending limit. The storage limit on `/admin`, **Controls**, keeps it under the free 10 GB.
 - People who only look around in the app keep the server awake too, and use up the daily hours. Then Pro accounts also wait until midnight. Allow more hours on `/admin`, **Server**.

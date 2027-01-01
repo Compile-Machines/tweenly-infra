@@ -3,12 +3,13 @@
 #
 #   bash ~/tweenly-live/setup.sh
 #
-# The new version gets its own databases, storage and keys, and starts next to the old one. Only when it works does the old
-# one stop. If anything goes wrong, the old one keeps running or comes back. Nothing of the old one is changed or deleted.
+# The new version gets its own databases, storage and keys, and starts next to the old one. Then it takes over the address, and
+# the old one moves to OLD_HOST. If anything goes wrong, the old one keeps its address or gets it back. Nothing is deleted.
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OLD="${OLD:-$HOME/tweenly}"
 API_HOST="${API_HOST:-api.tweenly.jianofreo.com}" SITE_HOST="${SITE_HOST:-tweenly.jianofreo.com}"
+OLD_HOST="${OLD_HOST:-infiniteflow.jianofreo.com}"
 SERVICES="media-service engine job-service bff"
 
 say() { echo "[setup] $*"; }
@@ -74,10 +75,30 @@ put_back() {
   say "$1. Its logs: $HERE/failed.log"
   if [ "$SWITCHED" = yes ]; then
     say "starting the old version again"
-    in_old start >/dev/null 2>&1
+    in_old start caddy >/dev/null 2>&1
     works "https://$SITE_HOST/api/health" || die "the old version did not start either. Look at the server"
   fi
   die "the old version is running. Fix the problem, then run this again"
+}
+
+# So that the new Caddy can reach the old website. This stays, also after the server slept
+connect_old() {
+  local website network
+  website="$(in_old ps -q frontend)"
+  network="$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' "$(compose ps -q bff)")"
+  [ -n "$website" ] && [ -n "$network" ] || return 1
+  docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$website" | grep -qxF -- "$network" && return 0
+  docker network connect "$network" "$website"
+}
+
+# Its links in emails and its CORS rule must use the new address. Its website restarts too: nginx looks up
+# the backend only when it starts. Running videos continue
+move_old() {
+  local settings="$OLD/infra/.env"
+  [ -f "$settings.before-move" ] || cp -p "$settings" "$settings.before-move" || return 1
+  sed -i '/^FRONTEND_URL=/d' "$settings" && printf '\nFRONTEND_URL=https://%s\n' "$OLD_HOST" >>"$settings" || return 1
+  in_old up -d --no-build --no-deps backend >/dev/null 2>&1 && in_old restart frontend >/dev/null 2>&1 || return 1
+  works "https://$OLD_HOST/api/health"
 }
 
 old_is_busy() {
@@ -120,18 +141,19 @@ main() {
   # Everything except Caddy: the old one has the public ports
   say "starting the new version next to the old one"
   compose up -d --wait --wait-timeout 300 $SERVICES || put_back "the new version did not start"
+  connect_old || put_back "the old website could not be connected"
 
   say "waiting for videos in progress (10 minutes at most)"
   for _ in $(seq 60); do old_is_busy || break; sleep 10; done
 
   say "switching"
   SWITCHED=yes
-  in_old stop >/dev/null 2>&1 || put_back "the old version did not stop"
+  in_old stop caddy >/dev/null 2>&1 || put_back "the old version did not give up its address"
   compose up -d --wait --wait-timeout 300 || put_back "the new version did not take over"
   works "https://$API_HOST/api/health" || put_back "the new version does not work"
   works "https://$SITE_HOST/docs" || put_back "the website does not work"
-  say "DONE: https://$SITE_HOST runs the new version. The old one is stopped, complete, in $OLD"
-  say "For the power switch (keep it secret): POWER_KEY=$(sed -n 's/^POWER_KEY=//p' .env)"
+  move_old || say "WARNING: the new version works, but https://$OLD_HOST does not yet. Nothing of it is lost: see its containers with docker ps"
+  say "DONE: https://$SITE_HOST runs the new version, and https://$OLD_HOST the old one"
 }
 
 main "$@"; exit $?
