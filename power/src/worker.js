@@ -1,11 +1,13 @@
 // The power switch: a Cloudflare Worker, because a sleeping server can't wake itself. See docs/GO_LIVE.md.
 //
 //   GET  /status   is the server awake?
+//   GET  /site     what the public pages say: mode, hours a day, and the last /api/site of the website
 //   POST /wake     wake it. Anybody can, until today's hours are used up
 //   POST /admin    settings, with the power password: { mode, hoursPerDay, keepAwakeMinutes }, all optional
 //   every 5 minutes: stops the server when nobody uses it
 //
-// "settings" is only written by /admin and "usage" only by the check every 5 minutes, so they never overwrite each other.
+// "settings" is only written by /admin, and "usage" and "site" only by the check every 5 minutes, so they never
+// overwrite each other.
 
 import { createServer } from "./aws.js";
 import { countUsage, decide, DEFAULTS, describe, MODES } from "./power.js";
@@ -47,6 +49,19 @@ export const createPower = (env, { fetcher = (...args) => fetch(...args), clock 
       return [running, uploads, idleSeconds].every(Number.isFinite) ? { running, uploads, idleSeconds } : null;
     } catch {
       return null;
+    }
+  };
+
+  /** Remembers the limits and the price, so the public pages can show them while the server sleeps. */
+  const rememberSite = async () => {
+    try {
+      const response = await fetcher(`${env.API_URL}/api/site`, { signal: AbortSignal.timeout(5_000) });
+      if (!response.ok) return; // an older version of the website doesn't have it
+      const site = await response.json();
+      const before = await env.POWER.get("site", "json");
+      if (site?.plans && JSON.stringify(site) !== JSON.stringify(before)) await env.POWER.put("site", JSON.stringify(site));
+    } catch {
+      // next time
     }
   };
 
@@ -106,6 +121,10 @@ export const createPower = (env, { fetcher = (...args) => fetch(...args), clock 
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
       try {
         if (route === "GET /status") return json(200, describe(await situation()));
+        if (route === "GET /site") {
+          const [{ mode, hoursPerDay }, site] = await Promise.all([readSettings(), env.POWER.get("site", "json")]);
+          return json(200, { mode, hoursPerDay, site: site ?? null });
+        }
         if (route === "POST /wake") return json(200, await wake(await situation()));
         if (route === "POST /admin") return await admin(request);
         return json(404, { message: "Not found" });
@@ -131,6 +150,7 @@ export const createPower = (env, { fetcher = (...args) => fetch(...args), clock 
       // Asleep: nothing to count, and Cloudflare allows 1000 writes a day
       const asleep = machine.state !== "running" && machine.state !== "pending";
       if (!asleep || before?.failingSince) await env.POWER.put("usage", JSON.stringify(usage));
+      if (activity && action !== "stop") await rememberSite();
     },
   };
 };
