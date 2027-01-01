@@ -140,16 +140,17 @@ Checked on the live site:
 - [x] Making, watching and deleting a video as a guest
 - [x] Finished videos are saved in R2
 - [x] Everything comes back by itself after a restart of the server
-- [x] Automatic update of `ui`
+- [x] Automatic update of `ui`, and of a server service (`bff` 1.0.3)
+- [x] Alerts by Telegram
 
 Not checked for real yet, only in the tests with stand-ins:
 
 - [ ] Signing up, logging in and making a video with an account
-- [ ] Automatic update of a server service: the next push to one of the four shows it
 - [ ] Sleeping and waking up. Until then the server is always on, about $3 a day. After that: **Auto**, 4 hours a day
 
 Still missing:
 
+- [ ] Alerts by email: needs a new Brevo API key on `/admin`, **Settings**
 - [ ] A daily backup. Databases are only saved before an update of `job-service` or `media-service`, and only on the server itself
 - [ ] Before **13 May 2027**, when the AWS Free plan ends: upgrade it, or move to another server (below)
 
