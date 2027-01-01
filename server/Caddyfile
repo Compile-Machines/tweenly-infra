@@ -1,3 +1,4 @@
+# The website itself is on Cloudflare Pages
 {$API_HOST} {
 	@api path /api/* /v1/*
 	handle @api {
@@ -8,19 +9,5 @@
 	}
 	handle {
 		redir https://{$SITE_HOST}/developers
-	}
-}
-
-# The website is on Cloudflare Pages. This only fills the gap until its address points there
-{$SITE_HOST} {
-	reverse_proxy https://{$PAGES_HOST} {
-		header_up Host {upstream_hostport}
-	}
-}
-
-# The version before this one (JianoFreo/tweenly), with its own accounts and videos. setup.sh connects it
-{$OLD_HOST} {
-	reverse_proxy {$OLD_UPSTREAM} {
-		flush_interval -1
 	}
 }

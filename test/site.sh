@@ -14,7 +14,7 @@ WORK="$(mktemp -d)"
 SERVICES="postgres r2 media-service engine job-service bff" # everything except Caddy
 # Not real, and no .env is read: this must never reach the real databases
 export JOBS_DB_URL=x MEDIA_DB_URL=x INTERNAL_KEY=test-internal AUTH_SECRET=test-auth-secret POWER_KEY=test-power-key
-export API_HOST=api.test SITE_HOST=site.test PAGES_HOST=pages.test
+export API_HOST=api.test SITE_HOST=site.test
 compose() { docker compose --env-file /dev/null -p twsite -f server/compose.yml -f test/site.compose.yml "$@"; }
 
 say() { echo "[test] $*"; }
