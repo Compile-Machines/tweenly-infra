@@ -132,6 +132,27 @@ cd ..
 1. `/admin` > **Settings**: the price, QR images, alerts and email.
 2. `/admin` > **Server**: **Auto**, and the hours a day you allow. **On** has the same daily limit: set 24 hours if it must not sleep at all.
 
+## Status on 1 January 2027
+
+Checked on the live site:
+
+- [x] The website and its certificate
+- [x] Making, watching and deleting a video as a guest
+- [x] Finished videos are saved in R2
+- [x] Everything comes back by itself after a restart of the server
+- [x] Automatic update of `ui`
+
+Not checked for real yet, only in the tests with stand-ins:
+
+- [ ] Signing up, logging in and making a video with an account
+- [ ] Automatic update of a server service: the next push to one of the four shows it
+- [ ] Sleeping and waking up. Until then the server is always on, about $3 a day. After that: **Auto**, 4 hours a day
+
+Still missing:
+
+- [ ] A daily backup. Databases are only saved before an update of `job-service` or `media-service`, and only on the server itself
+- [ ] Before **13 May 2027**, when the AWS Free plan ends: upgrade it, or move to another server (below)
+
 ## Moving to another server
 
 For example when the AWS plan ends. Accounts are in Neon and videos in R2, so both stay.

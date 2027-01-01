@@ -7,7 +7,7 @@ Part of [Tweenly](https://github.com/Compile-Machines/tweenly-aiws). The live se
 | `server/` | The files on the EC2 server: which containers run, HTTPS, updates, database backups, and the first setup |
 | `power/` | The power switch, a Cloudflare Worker: wakes the server, lets it sleep, and limits its hours a day |
 | `test/` | Tests of all of this, in Docker |
-| `docs/` | [Going live](docs/GO_LIVE.md) (once), [updating](docs/UPDATING.md), [the server on `/admin`](docs/ADMIN.md) |
+| `docs/` | [Going live](docs/GO_LIVE.md) (once), [updating](docs/UPDATING.md), [passwords and keys](docs/KEYS.md), [the server on `/admin`](docs/ADMIN.md) |
 
 ## Test it
 

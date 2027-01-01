@@ -1,6 +1,6 @@
 # Updating the live site
 
-Every service puts itself live from its own repository. This repository holds the server around them. A push here makes a new version of it, and you copy the changes over yourself (**D** and **E**). How it was set up: [GO_LIVE.md](GO_LIVE.md).
+Every service puts itself live from its own repository. This repository holds the server around them. A push here makes a new version of it, and you copy the changes over yourself (**D** and **E**). How it was set up: [GO_LIVE.md](GO_LIVE.md). What each password and key is for: [KEYS.md](KEYS.md).
 
 ## What happens after a push
 
@@ -10,10 +10,10 @@ Only `main` counts. A push to another branch, or an open pull request, runs the 
 | --- | --- |
 | `tweenly-bff`, `tweenly-job-service`, `tweenly-media-service`, `tweenly-engine` | Tests, a new release, an image with that version, then only that service on the server is updated |
 | `tweenly-ui` | A build test, a new release, then the website at Cloudflare Pages is updated |
-| `tweenly-infra` (this one) | Tests and a new release. Nothing goes live |
+| `tweenly-infra` (this one) | Tests and a new release. Nothing goes live by itself: a mistake in these files can take the whole site offline, so they are copied over by hand |
 | `tweenly-aiws` | It is only the workspace. Nothing goes live |
 
-The update wakes the server when it sleeps, waits up to 10 minutes for videos and uploads, saves the databases before a Java service changes, restarts the one service and opens the real site. If that fails, the old version comes back and the job on GitHub is red. Database columns a new version added stay.
+The update wakes the server when it sleeps, waits up to 10 minutes for videos and uploads, saves the databases before a Java service changes, restarts the one service and opens the real site. With the tests and the build, this takes some minutes. If that fails, the old version comes back and the job on GitHub is red. Database columns a new version added stay.
 
 **When two services change together**, the one that is called goes first, and must still understand the old caller: `engine` or `media-service`, then `job-service`, then `bff`, then `ui`. Wait until each is live.
 
